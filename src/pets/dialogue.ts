@@ -1,4 +1,4 @@
-export type Reaction = 'happy' | 'hearts' | 'play' | 'feed' | 'none'
+export type Reaction = 'happy' | 'hearts' | 'play' | 'feed' | 'update' | 'none'
 export type DayPart = 'morning' | 'afternoon' | 'evening' | 'night'
 
 export interface Choice {
@@ -8,7 +8,7 @@ export interface Choice {
 }
 
 export interface Prompt {
-  kind: 'greeting' | 'checkIn' | 'play' | 'menu'
+  kind: 'greeting' | 'checkIn' | 'play' | 'menu' | 'update'
   text: string
   choices: Choice[]
 }
@@ -171,5 +171,22 @@ export function welcomeBackPrompt(p: Persona, awayMs: number, now = new Date()):
     }
     text = long[dayPart(now)]
   }
+  return { kind: 'greeting', text: fill(text, p), choices: [] }
+}
+
+/** Asks whether to install a new version. */
+export function updatePrompt(p: Persona, version: string): Prompt {
+  return {
+    kind: 'update',
+    text: fill(`A new version (v${version}) is ready{,owner}! Update now?`, p),
+    choices: [
+      { label: 'Update now', reply: fill('{pet} will be right back!', p), react: 'update' },
+      { label: 'Later', reply: 'Okay, I will remind you later.', react: 'none' },
+    ],
+  }
+}
+
+/** A one-line message with no buttons. */
+export function notePrompt(p: Persona, text: string): Prompt {
   return { kind: 'greeting', text: fill(text, p), choices: [] }
 }

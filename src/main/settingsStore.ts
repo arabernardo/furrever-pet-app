@@ -46,6 +46,7 @@ function sanitize(raw: Partial<AppSettings> | null | undefined): AppSettings {
     notifications: !!s.notifications,
     welcomeBack: !!s.welcomeBack,
     attentionCalls: !!s.attentionCalls,
+    autoUpdate: !!s.autoUpdate,
   }
 }
 

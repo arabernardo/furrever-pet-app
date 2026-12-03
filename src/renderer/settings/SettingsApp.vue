@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, reactive, ref, toRaw, watch, computed } from 'vue'
-import type { UnlistenFn } from '@tauri-apps/api/event'
+import { emit, type UnlistenFn } from '@tauri-apps/api/event'
 import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart'
 import { loadSettings, onSettingsChanged, saveSettings } from '@/main/settingsStore'
 import { listPetConfigs } from '@/pets/registry'
 import { DEFAULT_SETTINGS, GENDERS, MAX_NAME_LENGTH, PET_SIZES, SLEEP_OPTIONS } from '@/shared/defaults'
-import type { AppSettings } from '@/shared/types'
+import { type AppSettings, UPDATE_NOW_EVENT } from '@/shared/types'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { getVersion } from '@tauri-apps/api/app'
+import { openFeedback } from '@/main/feedback'
+import { findUpdate } from '@/main/updater'
+import { APP_AUTHOR, APP_CONTACT } from '@/shared/appInfo'
 
 const welcome = new URLSearchParams(location.search).has('welcome')
 const canStart = computed(() => form.petName.trim() !== '' && form.ownerName.trim() !== '')
@@ -57,10 +61,39 @@ async function onAutostart(e: Event): Promise<void> {
   autostart.value = await isEnabled().catch(() => false)
 }
 
+const author = APP_AUTHOR
+const contact = APP_CONTACT
+const version = ref('')
+const updateStatus = ref<'idle' | 'checking' | 'uptodate' | 'available' | 'installing' | 'error'>('idle')
+const newVersion = ref('')
+
+async function checkUpdates(): Promise<void> {
+  updateStatus.value = 'checking'
+  try {
+    const update = await findUpdate()
+    if (update) {
+      newVersion.value = update.version
+      updateStatus.value = 'available'
+    } else {
+      updateStatus.value = 'uptodate'
+    }
+  } catch (err) {
+    console.warn('[update] check failed', err)
+    updateStatus.value = 'error'
+  }
+}
+
+/** The pet window owns the tray icon, so it does the install and restart. */
+async function updateNow(): Promise<void> {
+  updateStatus.value = 'installing'
+  await emit(UPDATE_NOW_EVENT)
+}
+
 onMounted(async () => {
   await sync(await loadSettings())
   autostart.value = await isEnabled().catch(() => false)
   unlisten = await onSettingsChanged((s) => void sync(s)) // e.g. tray changed the pet or mute
+  version.value = await getVersion().catch(() => '')
 })
 onBeforeUnmount(() => unlisten?.())
 </script>
@@ -102,6 +135,8 @@ onBeforeUnmount(() => unlisten?.())
 
     <label class="row"><span>Calls for attention when lonely</span><input v-model="form.attentionCalls" type="checkbox" /></label>
 
+    <label class="row"><span>Check for updates automatically</span><input v-model="form.autoUpdate" type="checkbox" /></label>
+
     <div class="row">
       <span>Size</span>
       <div class="seg">
@@ -129,6 +164,27 @@ onBeforeUnmount(() => unlisten?.())
       <input type="checkbox" :checked="autostart" @change="onAutostart" />
     </label>
     <button v-if="welcome" type="button" class="start" :disabled="!canStart" @click="start">Start</button>
+
+    <template v-if="!welcome">
+      <h2>About</h2>
+      <div class="row">
+        <span>Furrever Pet v{{ version }}</span>
+        <button type="button" class="small" :disabled="updateStatus === 'checking' || updateStatus === 'installing'" @click="checkUpdates">Check for updates</button>
+      </div>
+      <p v-if="updateStatus === 'checking'" class="hint">Checking…</p>
+      <p v-else-if="updateStatus === 'uptodate'" class="hint">You have the latest version.</p>
+      <p v-else-if="updateStatus === 'error'" class="hint">Could not reach the update server. Try again later.</p>
+      <p v-else-if="updateStatus === 'installing'" class="hint">Updating. Furrever Pet restarts by itself.</p>
+      <div v-else-if="updateStatus === 'available'" class="row">
+        <span>Version {{ newVersion }} is available</span>
+        <button type="button" class="small primary" @click="updateNow">Update now</button>
+      </div>
+      <div class="row">
+        <span>Tell us what you think</span>
+        <button type="button" class="small" @click="openFeedback">Send feedback</button>
+      </div>
+      <p class="hint">Made by {{ author }} · {{ contact }}</p>
+    </template>
   </main>
 </template>
 
@@ -142,10 +198,36 @@ body {
 }
 main {
   padding: 20px 24px;
+  max-height: 100vh;
+  overflow-y: auto;
+  box-sizing: border-box;
 }
 h1 {
   font-size: 18px;
   margin: 0 0 16px;
+}
+h2 {
+  font-size: 15px;
+  margin: 20px 0 0;
+}
+.small {
+  padding: 4px 10px;
+  border: 1px solid rgba(128, 128, 128, 0.5);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.small.primary {
+  background: #e0a766;
+  border-color: #e0a766;
+  color: #2b2118;
+  font-weight: 600;
+}
+.small:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .row {
   display: flex;

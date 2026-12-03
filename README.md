@@ -1,6 +1,7 @@
 # Furrever Pet
 
-A tiny desktop pet (Tauri 2 + Vue 3 + TypeScript). No backend, no network, no analytics.
+A tiny desktop pet (Tauri 2 + Vue 3 + TypeScript). No backend, no accounts, no analytics. The only network
+request is the optional update check.
 
 ## Run
 ```bash
@@ -184,6 +185,18 @@ Only `idle` is required; missing states reuse `idle` with a console warning.
 
 Replacing the placeholder art of dog/cat works the same way: add the PNGs named in their `config.json`.
 Anything missing keeps using the placeholder.
+
+## Updates and feedback (v0.1.6)
+
+- **Updates:** a few seconds after launch and every 6 hours, the app asks GitHub Releases for `latest.json`.
+  If a newer signed version exists, the pet asks "Update now?". The installer is downloaded, its signature is
+  checked against the public key in `tauri.conf.json`, and the app restarts by itself. No uninstall needed.
+  Turn it off with "Check for updates automatically" in Settings. Tray → "Check for updates" checks right away.
+- **Feedback:** tray → "Send feedback…" or Settings → About opens a Google Form in the browser with the app
+  version filled in. The form link lives in `src/shared/appInfo.ts`.
+- **Releasing:** see the steps in "Releasing an update". The signing key (`furrever-pet.key`) must be kept
+  safe and never committed. Losing it means existing installs can no longer update.
+- **Author:** Arianna Maouna Bernardo, ariannamaounab@gmail.com.
 
 ## Ideas for later
 Feeding and hunger, mood that reacts to time of day, more pets (rabbit, bird), seasonal outfits, pet follows

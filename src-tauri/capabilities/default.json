@@ -32,6 +32,13 @@
     "store:allow-save",
     "autostart:allow-enable",
     "autostart:allow-disable",
-    "autostart:allow-is-enabled"
+    "autostart:allow-is-enabled",
+    "updater:default",
+    "process:allow-restart",
+    "core:app:allow-version",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [{ "url": "https://docs.google.com/forms/*" }, { "url": "https://forms.gle/*" }]
+    }
   ]
 }

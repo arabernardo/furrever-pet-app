@@ -94,6 +94,12 @@ fn main() {
         .plugin(tauri_plugin_store::Builder::new().build())
         // "Launch at startup": registry Run key on Windows, LaunchAgent on macOS.
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
+        // Checks GitHub for a newer signed installer and installs it (see README, "Updates").
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        // Lets the app restart itself after an update on systems where the installer doesn't.
+        .plugin(tauri_plugin_process::init())
+        // Opens the feedback form in the user's browser.
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![cursor_in_window, quit_app, is_session_locked, cursor_offset])
         // Dev only: opens devtools for the pet window so console errors are visible.
         // `#[cfg(debug_assertions)]` removes the code entirely from release builds, so the

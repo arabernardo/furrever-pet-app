@@ -10,6 +10,8 @@ export interface TrayActions {
   quit: () => void
   feed: () => void
   play: () => void
+  checkUpdates: () => void
+  feedback: () => void
 }
 
 export interface TrayState {
@@ -59,6 +61,8 @@ export class PetTray {
         await Submenu.new({ text: 'Choose pet', items: petItems }),
         await CheckMenuItem.new({ id: 'mute', text: 'Mute sounds', checked: s.muted, action: () => this.actions.toggleMute() }),
         await PredefinedMenuItem.new({ item: 'Separator' }),
+        await MenuItem.new({ id: 'update', text: 'Check for updates', action: () => this.actions.checkUpdates() }),
+        await MenuItem.new({ id: 'feedback', text: 'Send feedback…', action: () => this.actions.feedback() }),
         await MenuItem.new({ id: 'settings', text: 'Settings…', action: () => this.actions.openSettings() }),
         await MenuItem.new({ id: 'quit', text: 'Quit', action: () => this.actions.quit() }),
       ],

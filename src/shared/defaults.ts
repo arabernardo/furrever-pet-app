@@ -28,4 +28,5 @@ export const DEFAULT_SETTINGS: AppSettings = {
   notifications: true,
   welcomeBack: true,
   attentionCalls: true,
+  autoUpdate: true,
 }

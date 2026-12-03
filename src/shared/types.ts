@@ -64,6 +64,7 @@ export interface AppSettings {
   notifications: boolean
   welcomeBack: boolean
   attentionCalls: boolean
+  autoUpdate: boolean
 }
 
 export interface SavedPosition {
@@ -107,3 +108,5 @@ export interface ToastContent {
   title: string
   text: string
 }
+
+export const UPDATE_NOW_EVENT = 'update-now'

@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { dayPart, greetingPrompt, menuPrompt, offerPrompt, randomPrompt, welcomeBackPrompt, type Persona, type Prompt, type Reaction } from '@/pets/dialogue'
+import { dayPart, greetingPrompt, menuPrompt, offerPrompt, randomPrompt, welcomeBackPrompt, type Persona, type Prompt, type Reaction, notePrompt, updatePrompt } from '@/pets/dialogue'
 import { Presence } from '@/main/presence'
 import { ToastWindow } from '@/main/toastWindow'
 import { loadPet, type LoadedAnimation, type LoadedPet } from '@/pets/loader'
@@ -19,8 +19,12 @@ import { PetTray, type TrayActions, type TrayState } from '@/main/tray'
 import { Walker } from '@/main/walker'
 import { PetAudio } from '@/renderer/audio'
 import { DEFAULT_SETTINGS, SIZE_SCALE } from '@/shared/defaults'
-import { SHOW_PET_EVENT, type AppSettings, type PetState, type Rect, type ToastAction, type PetSoundKind } from '@/shared/types'
+import { SHOW_PET_EVENT, type AppSettings, type PetState, type Rect, type ToastAction, type PetSoundKind, UPDATE_NOW_EVENT } from '@/shared/types'
 import { GazeTracker, type Gaze } from '@/main/gaze'
+import { getVersion } from '@tauri-apps/api/app'
+import type { Update } from '@tauri-apps/plugin-updater'
+import { openFeedback } from '@/main/feedback'
+import { downloadUpdate, findUpdate, installUpdate } from '@/main/updater'
 
 const WALK_SPEED = 36 // logical px per second
 const HOLD_MS = 600
@@ -49,6 +53,10 @@ const LONELY_BARK_MS = 3 * 60_000
 const LONELY_WHINE_MS = 6 * 60_000
 const LONELY_CRY_MS = 9 * 60_000
 const LONELY_CRY_REPEAT_MS = 4 * 60_000
+
+// Update check: first one 20 s after launch, then every 6 hours. Lower these while testing.
+const UPDATE_FIRST_CHECK_MS = 20_000
+const UPDATE_EVERY_MS = 6 * 60 * 60_000
 
 interface Press {
   sx: number
@@ -110,6 +118,11 @@ let presence: Presence
 let acting = false // a feed or play session is running
 const actionTimers: number[] = []
 
+let updateTimer: number | undefined
+let pendingUpdate: Update | null = null
+let offeredVersion = '' // asked about once per launch
+let updating = false
+
 let currentPrompt: Prompt | null = null
 let lastClickAt = 0
 const recentTaps: number[] = []
@@ -122,6 +135,8 @@ const trayActions: TrayActions = {
   quit: () => void quit(),
   feed: () => void showPet().then(feedPet),
   play: () => void showPet().then(playPet),
+  checkUpdates: () => void showPet().then(() => checkForUpdate(true)),
+  feedback: () => void openFeedback(),
 }
 
 function trayState(): TrayState {
@@ -172,6 +187,7 @@ async function boot(): Promise<void> {
     }),
     await listen(SHOW_PET_EVENT, () => void showPet()),
     await getCurrentWindow().onScaleChanged(() => void resizeWindow(false)),
+    await listen(UPDATE_NOW_EVENT, () => void onUpdateNow()),
   )
   await setVisible(true)
 
@@ -195,6 +211,7 @@ async function applySettings(next: AppSettings, first = false): Promise<void> {
     scheduleOffer()
     if (!next.notifications) closeToast()
   }
+  if (next.autoUpdate !== prev.autoUpdate) scheduleUpdateCheck(UPDATE_FIRST_CHECK_MS)
   // The welcome was just completed: now the pet can introduce itself
   if (!prev.onboarded && next.onboarded) scheduleGreeting()
   await tray?.update(trayState())
@@ -235,6 +252,7 @@ async function setVisible(next: boolean): Promise<void> {
     scheduleCheckIn()
     scheduleOffer()
     presence.start()
+    scheduleUpdateCheck(UPDATE_FIRST_CHECK_MS)
     lonelyTimer = window.setInterval(lonelyTick, LONELY_TICK_MS)
   } else {
     // Hidden: stop polling, timers and drawing completely.
@@ -246,6 +264,7 @@ async function setVisible(next: boolean): Promise<void> {
     window.clearTimeout(checkInTimer)
     window.clearTimeout(offerTimer)
     presence.stop()
+    window.clearTimeout(updateTimer)
     closeToast()
     await endTalk()
     walker.stop()
@@ -351,6 +370,8 @@ function react(r: Reaction): void {
     playPet()
   } else if (r === 'feed') {
     feedPet()
+  } else if (r === 'update') {
+    void applyUpdate()
   }
 }
 
@@ -406,6 +427,73 @@ async function showOffer(): Promise<void> {
   window.clearTimeout(toastTimer)
   toastTimer = window.setTimeout(() => void toast.close(), TOAST_TTL_MS)
   await toast.open(offerPrompt(persona()))
+}
+
+/** Asks the release server for a newer version. `manual` (tray) also reports "up to date" and errors. */
+async function checkForUpdate(manual = false): Promise<void> {
+  if (updating) return
+  if (manual && currentPrompt) await endTalk()
+  try {
+    const update = await findUpdate()
+    if (!update) {
+      pendingUpdate = null
+      if (manual) {
+        const v = await getVersion()
+        sayWhenReady(() => notePrompt(persona(), `You have the latest version (v${v}).`))
+      }
+      return
+    }
+    pendingUpdate = update
+    if (!manual && update.version === offeredVersion) return
+    sayWhenReady(() => {
+      offeredVersion = update.version
+      return updatePrompt(persona(), update.version)
+    })
+  } catch (err) {
+    console.warn('[update] check failed', err) // automatic checks fail silently (offline, firewall)
+    if (manual) sayWhenReady(() => notePrompt(persona(), 'Could not reach the update server. Please try again later.'))
+  }
+}
+
+/** First check shortly after launch, then every few hours. Stops completely when hidden or turned off. */
+function scheduleUpdateCheck(delayMs = UPDATE_EVERY_MS): void {
+  window.clearTimeout(updateTimer)
+  if (!visible || !settings.autoUpdate) return
+  updateTimer = window.setTimeout(async () => {
+    if (settings.onboarded) await checkForUpdate(false)
+    // Found one but couldn't ask yet (pet asleep or busy): look again in a few minutes
+    const waiting = pendingUpdate !== null && offeredVersion !== pendingUpdate.version
+    scheduleUpdateCheck(waiting ? 5 * 60_000 : UPDATE_EVERY_MS)
+  }, delayMs)
+}
+
+/** Downloads, then installs. The tray icon is removed first so no ghost icon is left when the app closes. */
+async function applyUpdate(): Promise<void> {
+  const update = pendingUpdate
+  if (!update || updating) return
+  updating = true
+  try {
+    await downloadUpdate(update)
+    await tray?.dispose()
+    await installUpdate(update)
+  } catch (err) {
+    console.warn('[update] install failed', err)
+    updating = false
+    tray = new PetTray(trayActions) // put the tray back, since the app keeps running
+    await tray.init(trayState()).catch(() => undefined)
+    sayWhenReady(() => notePrompt(persona(), 'The update did not work. Please try again later.'))
+  }
+}
+
+/** "Update now" pressed in Settings. */
+async function onUpdateNow(): Promise<void> {
+  try {
+    pendingUpdate = await findUpdate()
+  } catch (err) {
+    console.warn('[update] check failed', err)
+    return
+  }
+  await applyUpdate()
 }
 
 async function onReturn(awayMs: number): Promise<void> {
@@ -694,6 +782,7 @@ onBeforeUnmount(() => {
   window.clearTimeout(checkInTimer)
   window.clearTimeout(offerTimer)
   presence?.stop()
+  window.clearTimeout(updateTimer)
   closeToast()
   window.clearTimeout(bubbleTimer)
   void bubble?.close()
